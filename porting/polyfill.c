@@ -184,28 +184,28 @@ static _Bool zosCas32(uint32_t *place, uint32_t *expected, uint32_t desired){
         "         ST 10,%1   "
         : "+m"(oldValue), "=m"(pswMask)
         : "m"(desired), "m"(addr)
-        : "r9","r10","r11","memory");
+        : "r9","r10","r11","cc","memory");
 #else
   int32_t addr = (int32_t)place;
-  __asm("         L  9,%0    \n"
+  __asm("         L  6,%0    \n"
         "         L  10,%2   \n"
         "         L  11,%3   \n"
-        "         CS 9,10,0(11) \n"
-        "         ST 9,%0    \n"
+        "         CS 6,10,0(11) \n"
+        "         ST 6,%0    \n"
         "         EPSW 10,0  \n"
         "         ST 10,%1   "
         : "+m"(oldValue), "=m"(pswMask)
         : "m"(desired), "m"(addr)
-        : "r9","r10","r11","memory");
+        : "r6","r10","r11","cc","memory");
 #endif
   *expected = oldValue;
   return (_Bool)((pswMask & 0x3000) == 0);
 }
 
 static _Bool zosCas64(uint64_t *place, uint64_t *expected, uint64_t desired){
-  uint64_t oldValue = *expected;
   int pswMask = 0;
 #ifdef _LP64
+  uint64_t oldValue = *expected;
   int64_t addr = (int64_t)place;
   __asm("         LG  9,%0    \n"
         "         LG  10,%2   \n"
@@ -216,21 +216,26 @@ static _Bool zosCas64(uint64_t *place, uint64_t *expected, uint64_t desired){
         "         ST  10,%1   "
         : "+m"(oldValue), "=m"(pswMask)
         : "m"(desired), "m"(addr)
-        : "r9","r10","r11","memory");
-#else
-  int32_t addr = (int32_t)place;
-  __asm("         LM  6,7,%0    \n"
-        "         LM  8,9,%2    \n"
-        "         L   10,%3     \n"
-        "         CDS 6,8,0(10) \n"  // COMPARE DOUBLE AND SWAP
-        "         STM 6,7,%0    \n"
-        "         EPSW 10,0     \n"
-        "         ST  10,%1     "
-        : "+m"(oldValue), "=m"(pswMask)
-        : "m"(desired), "m"(addr)
-        : "r6","r7","r8","r9","r10","memory");
-#endif
+        : "r9","r10","r11","cc","memory");
   *expected = oldValue;
+#else
+  union { uint64_t value; uint32_t words[2]; } oldValue, newValue;
+  int32_t addr = (int32_t)place;
+  oldValue.value = *expected;
+  newValue.value = desired;
+  /* R8/R9 are reserved in this mode. Use supported even/odd register pairs. */
+  __asm("         LM  6,7,%0    \n"
+        "         LM  10,11,%2  \n"
+        "         L   1,%3      \n"
+        "         CDS 6,10,0(1) \n"  // COMPARE DOUBLE AND SWAP
+        "         STM 6,7,%0    \n"
+        "         EPSW 1,0      \n"
+        "         ST  1,%1      "
+        : "+m"(oldValue.words[0]), "=m"(pswMask)
+        : "m"(newValue.words[0]), "m"(addr)
+        : "r1","r6","r7","r10","r11","cc","memory");
+  *expected = oldValue.value;
+#endif
   return (_Bool)((pswMask & 0x3000) == 0);
 }
 
